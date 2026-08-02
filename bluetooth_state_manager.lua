@@ -1,14 +1,14 @@
--- bluetooth_state_manager.lua （独立文件，可被插件和补丁共享）
+-- bluetooth_state_manager.lua (standalone file, shareable between the plugin and patches)
 local UIManager = require("ui/uimanager")
 
 local BluetoothStateManager = {
     _instance = nil,
     _state_cache = { value = false, timestamp = 0 },
-    CACHE_TTL = 2, -- 状态缓存2秒
-    _listeners = {}, -- 状态监听器
+    CACHE_TTL = 2, -- state cache TTL in seconds
+    _listeners = {}, -- state change listeners
 }
 
--- 单例模式获取实例
+-- Get the singleton instance
 function BluetoothStateManager:getInstance()
     if not self._instance then
         self._instance = setmetatable({}, { __index = self })
@@ -18,32 +18,32 @@ function BluetoothStateManager:getInstance()
 end
 
 function BluetoothStateManager:init()
-    -- 初始检测
+    -- Initial detection
     self:_updateState()
-    -- 可选：启动定时更新（如每10秒检查一次）
+    -- Optional: start periodic refresh (e.g. check every 10 seconds)
     self:_startAutoRefresh(10)
 end
 
--- 核心：线程安全的唯一状态获取方法
+-- Core: thread-safe single entry point for reading state
 function BluetoothStateManager:isOn()
     local now = os.time()
-    
-    -- 使用缓存，避免频繁调用系统命令
+
+    -- Use the cache to avoid calling the system command too often
     if now - self._state_cache.timestamp < self.CACHE_TTL then
         return self._state_cache.value
     end
-    
-    -- 加锁更新状态（简单文件锁实现）
+
+    -- Update the state under a lock (simple file-lock implementation)
     local lock_acquired = self:_withLock(function()
         self:_updateState()
     end)
-    
+
     return self._state_cache.value
 end
 
 function BluetoothStateManager:getStateValue()
     local status, result = pcall(function()
-        -- 使用非阻塞方式，添加超时
+        -- Use a non-blocking call with a timeout
         local cmd = "timeout 1 lipc-get-prop com.lab126.btfd BTstate 2>/dev/null || echo '0'"
         local f = io.popen(cmd)
         if not f then return "0" end
@@ -55,47 +55,47 @@ function BluetoothStateManager:getStateValue()
     return (status and tonumber(result)) or 0
 end
 
--- 私有方法：实际检测蓝牙状态
+-- Private method: actually detect the Bluetooth state
 function BluetoothStateManager:_updateState()
     local new_value = self:getStateValue() > 0
-    
-    -- 只有状态变化时才更新缓存并通知监听者
+
+    -- Only update the cache and notify listeners when the state actually changes
     if new_value ~= self._state_cache.value then
         self._state_cache.value = new_value
         self._state_cache.timestamp = os.time()
         self:_notifyListeners(new_value)
     else
-        self._state_cache.timestamp = os.time() -- 仅更新时间戳
+        self._state_cache.timestamp = os.time() -- just refresh the timestamp
     end
 end
 
--- 简单的文件锁，防止并发检测冲突
+-- Simple file lock to prevent concurrent detection conflicts
 function BluetoothStateManager:_withLock(callback)
     local lock_file = "/tmp/koreader_bt_lock"
     local max_retry = 3
-    
+
     for i = 1, max_retry do
         local fd = io.open(lock_file, "w")
         if fd then
             fd:write("1")
             fd:close()
-            
-            -- 执行关键代码
+
+            -- Run the critical section
             pcall(callback)
-            
-            -- 释放锁
+
+            -- Release the lock
             os.remove(lock_file)
             return true
         end
-        os.execute("usleep " .. tostring(100000 * i)) -- 递增延迟
+        os.execute("usleep " .. tostring(100000 * i)) -- increasing backoff delay
     end
-    
-    -- 获取锁失败，仍然执行但不保证线程安全
+
+    -- Failed to acquire the lock; still run the callback but without thread-safety guarantees
     pcall(callback)
     return false
 end
 
--- 状态变化通知（观察者模式）
+-- State change notification (observer pattern)
 function BluetoothStateManager:addListener(id, callback)
     self._listeners[id] = callback
 end
@@ -110,7 +110,7 @@ function BluetoothStateManager:_notifyListeners(new_state)
     end
 end
 
--- 定时自动刷新蓝牙状态
+-- Periodically auto-refresh the Bluetooth state
 function BluetoothStateManager:_startAutoRefresh(interval)
     self._auto_refresh_active = true
     UIManager:scheduleIn(interval, function()

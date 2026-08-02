@@ -64,6 +64,9 @@ msgstr "Bluetooth Device Disconnected: %s"
 msgid "蓝牙设备已连接"
 msgstr "Bluetooth Device Connected"
 
+msgid "蓝牙设备已连接：%s"
+msgstr "Bluetooth Device Connected: %s"
+
 msgid "已配对蓝牙设备"
 msgstr "Paired Bluetooth Devices"
 
@@ -388,6 +391,9 @@ msgstr "Key %d"
 
 msgid "未知"
 msgstr "Unknown"
+
+msgid "未知设备"
+msgstr "Unknown Device"
 
 msgid "未知键"
 msgstr "Unknown Key"

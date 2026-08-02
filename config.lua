@@ -1,9 +1,9 @@
 
 return {
-    -- 默认设备路径
+    -- Default device path
     device_path = "/dev/input/event2",
 
-    -- 默认按键映射
+    -- Default key mappings
     key_map = {
         [103] = "pre_page",
         [105] = "pre_page",
@@ -24,7 +24,7 @@ return {
         [316] = "go_home",
     },
     
-    -- 摇杆映射
+    -- Joystick mappings
     joy_map = {
         [16] = {
             [-1] = "decrease_brightness",

@@ -14,13 +14,13 @@ local C = ffi.C
 local BluetoothStateManager = require("bluetooth_state_manager")
 
 -- =======================================================
---  统一动作注册表（表驱动，单一数据源）
---  每个 action 只需在此处定义一次，即可自动用于：
---    执行、名称显示、可选列表、映射编辑
+--  Unified action registry (table-driven, single source of truth)
+--  Each action only needs to be defined here once, and it's automatically used for:
+--    execution, name display, selection lists, and mapping editing
 -- =======================================================
 
 local ACTION_REGISTRY = {
-    -- { id, 名称（中文默认，用 _() 包裹支持多语言）, 执行函数 }
+    -- { id, name (wrapped with _() for i18n support), exec function }
     { id = "next_page",           name = _("下一页"),           exec = function() UIManager:sendEvent(Event:new("GotoViewRel", 1)) end },
     { id = "prev_page",           name = _("上一页"),           exec = function() UIManager:sendEvent(Event:new("GotoViewRel", -1)) end },
     { id = "fast_next_page",      name = _("下十页"),           exec = function() UIManager:sendEvent(Event:new("GotoViewRel", 10)) end },
@@ -48,10 +48,10 @@ local ACTION_REGISTRY = {
     { id = "screenshot",          name = _("截图"),             exec = function() UIManager:sendEvent(Event:new("Screenshot")) end },
 }
 
--- 从注册表构建快速查找索引
-local ACTION_EXEC_MAP = {}   -- id -> 执行函数
-local ACTION_NAME_MAP = {}   -- id -> 显示名称
-local ACTION_ID_LIST = {}    -- 有序 id 列表（用于 UI 选择）
+-- Build fast lookup indexes from the registry
+local ACTION_EXEC_MAP = {}   -- id -> exec function
+local ACTION_NAME_MAP = {}   -- id -> display name
+local ACTION_ID_LIST = {}    -- ordered id list (for UI selection)
 
 for _, entry in ipairs(ACTION_REGISTRY) do
     ACTION_EXEC_MAP[entry.id] = entry.exec
@@ -59,7 +59,7 @@ for _, entry in ipairs(ACTION_REGISTRY) do
     table.insert(ACTION_ID_LIST, entry.id)
 end
 
--- 按键名称表
+-- Key name table
 local KEY_NAMES = {
     [304] = _("A键"), [305] = _("B键"), [306] = _("X键"), [307] = _("Y键"),
     [308] = _("L键"), [309] = _("R键"), [310] = _("L2键"), [311] = _("R2键"),
@@ -70,11 +70,11 @@ local KEY_NAMES = {
 }
 
 
--- Kindle 系统合成事件的按键码阈值（>= 此值的按键码均为系统内部事件，非物理按键）
+-- Threshold for Kindle system-synthesized event codes (codes >= this value are internal system events, not physical keys)
 local SYSTEM_KEY_CODE_THRESHOLD = 10000
 
 -- =======================================================
---  BluetoothController 定义
+--  BluetoothController definition
 -- =======================================================
 
 local BluetoothController = WidgetContainer:extend {
@@ -83,26 +83,26 @@ local BluetoothController = WidgetContainer:extend {
     last_action_time = 0,
     target_state = false,
 
-    -- 按键检测状态
+    -- Key detection state
     testing_mode = false,
 
     config = {},
 
-    -- 设置文件路径
+    -- Settings file path
     settings_file = DataStorage:getSettingsDir() .. "/kindlebtcontroller.lua",
 
-    -- 自动重连定时器标记
+    -- Auto-reconnect timer flag
     reconnect_timer_active = false,
-    RECONNECT_INTERVAL = 2,       -- 检测间隔（秒）
-    RECONNECT_RELOAD_DELAY = 1,   -- 重连后延迟重载（秒）
+    RECONNECT_INTERVAL = 2,       -- detection interval (seconds)
+    RECONNECT_RELOAD_DELAY = 1,   -- delay before reload after reconnect (seconds)
 }
 
 -- =======================================================
---  初始化
+--  Initialization
 -- =======================================================
 
 function BluetoothController:init()
-    -- 使用 dofile 加载插件自身的 _meta.lua，避免 require 缓存返回其他插件的元信息
+    -- Use dofile to load the plugin's own _meta.lua, avoiding require's cache returning another plugin's metadata
     local meta = dofile(self.path .. "/_meta.lua")
     logger.info("BT Plugin: Initializing " .. (meta and meta.version or "unknown"))
 
@@ -120,8 +120,8 @@ function BluetoothController:init()
 
     _G.KOBluetoothStateManager = BluetoothStateManager:getInstance()
 
-    -- 只在首次初始化时连接设备并启动重连检测
-    -- 第二次初始化（打开书籍时）跳过，避免与 KOReader 内部的设备管理冲突
+    -- Only connect the device and start the reconnect watcher on first initialization
+    -- Skip on the second initialization (when opening a book) to avoid conflicts with KOReader's internal device management
     if not _G._bt_device_initialized then
         _G._bt_device_initialized = true
         if self:validateDevicePath() then
@@ -134,7 +134,7 @@ function BluetoothController:init()
 end
 
 -- =======================================================
---  配置加载与保存
+--  Config loading and saving
 -- =======================================================
 
 function BluetoothController:loadConfig()
@@ -167,8 +167,8 @@ function BluetoothController:loadSettings()
     local user_settings = func()
     if not user_settings then return end
 
-    -- 合并用户设置到默认配置
-    -- key_map 和 joy_map 整体替换（用户自定义后以用户的为准，避免删除的映射被默认值"复活"）
+    -- Merge user settings into the default config
+    -- key_map and joy_map are replaced wholesale (once customized, the user's version takes precedence, so deleted mappings aren't "revived" by the defaults)
     local replace_keys = { key_map = true, joy_map = true }
     for key, value in pairs(user_settings) do
         if replace_keys[key] then
@@ -218,13 +218,13 @@ function BluetoothController:saveSettings()
 end
 
 -- =======================================================
---  输入钩子管理
+--  Input hook management
 -- =======================================================
 
 function BluetoothController:registerInputHook()
-    -- 使用全局变量存储当前活跃的 controller 实例
-    -- KOReader 的 registerEventAdjustHook 是链式调用，无法移除已注册的钩子
-    -- 所以只注册一次钩子，通过全局变量引用当前活跃实例
+    -- Store the currently active controller instance in a global variable
+    -- KOReader's registerEventAdjustHook is a chained call; a registered hook cannot be removed
+    -- So the hook is only registered once, and the global variable references the currently active instance
     _G._bt_controller_instance = self
 
     if _G._bt_hook_registered then
@@ -245,18 +245,18 @@ function BluetoothController:registerInputHook()
 end
 
 -- =======================================================
---  设备连接管理
+--  Device connection management
 -- =======================================================
 
---- 检测 device_path 是否指向了 Kindle 系统设备（触摸屏、电源键、手写笔等）
---- 检测方式：
----   1. 检查设备是否已被 KOReader 打开（opened_devices）
----   2. 检查设备名称是否匹配已知的 Kindle 系统设备
+--- Detect whether device_path points to a Kindle system device (touchscreen, power button, stylus, etc.)
+--- Detection methods:
+---   1. Check whether the device has already been opened by KOReader (opened_devices)
+---   2. Check whether the device name matches a known Kindle system device
 function BluetoothController:validateDevicePath()
     local path = self.config.device_path
     if not path then return true end
 
-    -- 读取设备名称，用于日志和提示
+    -- Read the device name, used for logging and notifications
     local device_name = self:getInputDeviceName(path)
     logger.info(string.format("BT Plugin: Configured device_path = %s, device_name = %s",
             path, tostring(device_name or "unknown")))
@@ -264,19 +264,19 @@ function BluetoothController:validateDevicePath()
     local is_system_device = false
     local reason = ""
 
-    -- 检测 1：设备是否已被 KOReader 打开（触摸屏、电源键等在 KOReader 启动时就会被打开）
+    -- Check 1: whether the device has already been opened by KOReader (touchscreen, power button, etc. are opened when KOReader starts)
     local input = Device.input
     if input and input.opened_devices and input.opened_devices[path] then
         is_system_device = true
         reason = "already opened by KOReader"
     end
 
-    -- 检测 2：设备名称是否匹配已知的 Kindle 系统设备
+    -- Check 2: whether the device name matches a known Kindle system device
     if not is_system_device and device_name then
         local known_system_devices = {
-            "pt_mt",            -- Kindle 触摸屏 (multi-touch)
-            "bd71828-pwrkey",   -- Kindle 电源键
-            "goodix-ts",   -- Kindle 触摸屏 (multi-touch)
+            "pt_mt",            -- Kindle touchscreen (multi-touch)
+            "bd71828-pwrkey",   -- Kindle power button
+            "goodix-ts",   -- Kindle touchscreen (multi-touch)
         }
         local lower_name = device_name:lower()
         for _i, known_name in ipairs(known_system_devices) do
@@ -306,7 +306,7 @@ function BluetoothController:validateDevicePath()
     return true
 end
 
---- 读取输入设备的名称（通过 /sys/class/input/eventX/device/name）
+--- Read the input device's name (via /sys/class/input/eventX/device/name)
 function BluetoothController:getInputDeviceName(path)
     local event_name = path:match("(event%d+)$")
     if not event_name then return nil end
@@ -361,7 +361,7 @@ function BluetoothController:reloadDevice()
     logger.warn("BT Plugin: Re-opening " .. path)
     local ok, _err = pcall(function() input:open(path) end)
 
-    -- 重新注册输入钩子，确保 close/open 后钩子仍然有效
+    -- Re-register the input hook to make sure it stays valid after close/open
     if ok then
         _G._bt_was_connected = true
         _G._bt_last_device_name = self:getInputDeviceName(path)
@@ -371,7 +371,7 @@ function BluetoothController:reloadDevice()
     return ok
 end
 
---- 检查蓝牙设备是否可用（蓝牙开启 + 设备文件存在）
+--- Check whether the Bluetooth device is available (Bluetooth on + device file exists)
 function BluetoothController:isDeviceAvailable()
     if not _G.KOBluetoothStateManager or not _G.KOBluetoothStateManager:isOn() then
         return false
@@ -387,11 +387,11 @@ function BluetoothController:isDeviceAvailable()
 end
 
 -- =======================================================
---  自动重连检测
+--  Auto-reconnect detection
 -- =======================================================
 
 function BluetoothController:startReconnectWatcher()
-    -- 使用全局变量防止多个实例重复启动 watcher
+    -- Use a global variable to prevent multiple instances from starting the watcher redundantly
     if _G._bt_reconnect_active then return end
     _G._bt_reconnect_active = true
     _G._bt_reconnect_in_progress = false
@@ -409,7 +409,7 @@ function BluetoothController:scheduleReconnectCheck()
 
     UIManager:scheduleIn(self.RECONNECT_INTERVAL, function()
         if not _G._bt_reconnect_active then return end
-        -- 始终使用全局实例，确保操作的是当前活跃的 controller
+        -- Always use the global instance, to make sure we're operating on the currently active controller
         local controller = _G._bt_controller_instance
         if not controller then return end
 
@@ -445,7 +445,7 @@ function BluetoothController:scheduleReconnectCheck()
                 timeout = 2,
             })
         end
-        -- 继续下一轮检测（通过当前活跃实例调用）
+        -- Continue to the next detection round (invoked via the currently active instance)
         if controller then
             controller:scheduleReconnectCheck()
         end
@@ -453,7 +453,7 @@ function BluetoothController:scheduleReconnectCheck()
 end
 
 -- =======================================================
---  蓝牙设备名称获取
+--  Bluetooth device name retrieval
 -- =======================================================
 
 function BluetoothController:getConnectedDeviceName()
@@ -710,7 +710,7 @@ end
 
 
 -- =======================================================
---  蓝牙硬件状态控制
+--  Bluetooth hardware state control
 -- =======================================================
 
 function BluetoothController:setBluetoothState(enable)
@@ -805,17 +805,17 @@ function BluetoothController:onBluetoothReloadDevice()
 end
 
 -- =======================================================
---  输入事件处理
+--  Input event handling
 -- =======================================================
 
---- 判断事件是否来自系统设备（系统合成事件或 KOReader 已注册的系统按键）
---- 用于 handleInputEvent 和 handleTestModeEvent 的公共过滤逻辑
+--- Determine whether an event comes from a system device (system-synthesized event or a system key already registered by KOReader)
+--- Shared filtering logic used by handleInputEvent and handleTestModeEvent
 function BluetoothController:isSystemKeyEvent(ev)
-    -- Kindle 系统合成事件（按键码 >= 10000 均为系统内部事件）
+    -- Kindle system-synthesized events (key codes >= 10000 are all internal system events)
     if ev.code >= SYSTEM_KEY_CODE_THRESHOLD then
         return true
     end
-    -- KOReader 已注册的系统按键（翻页键、电源键、Home 键等）
+    -- System keys already registered by KOReader (page-turn buttons, power button, Home button, etc.)
     if ev.type == C.EV_KEY and Device.input.event_map[ev.code] then
         return true
     end
@@ -825,19 +825,19 @@ end
 function BluetoothController:handleInputEvent(ev)
     logger.dbg(string.format("BT Plugin: Received ev(type=%d code=%d value=%d)", ev.type, ev.code, ev.value))
 
-    -- 蓝牙控制器未连接时，不处理任何事件，避免拦截触摸屏/电源键等系统设备的输入
+    -- When the Bluetooth controller isn't connected, don't process any events, to avoid intercepting input from system devices like the touchscreen or power button
     if not _G._bt_was_connected then return end
 
-    -- 按键检测模式：拦截所有按键和摇杆事件
+    -- Key detection mode: intercept all key and joystick events
     if self.testing_mode then
         self:handleTestModeEvent(ev)
         return
     end
 
-    -- 忽略系统设备事件
+    -- Ignore system device events
     if self:isSystemKeyEvent(ev) then return end
 
-    -- 忽略按键重复事件（ev.value == 2），蓝牙手柄的长按重复通常不是用户期望的行为
+    -- Ignore key-repeat events (ev.value == 2); a Bluetooth gamepad's held-key repeat usually isn't what the user intends
     if ev.type == C.EV_KEY and ev.value == 2 then
         return
     end
@@ -865,7 +865,7 @@ function BluetoothController:handleInputEvent(ev)
     end
 end
 
---- 从映射表中解析 action 列表，支持单个字符串或数组
+--- Resolve the action list from a mapping table; supports a single string or an array
 function BluetoothController:resolveActions(mapping_table, key)
     if not mapping_table then return nil end
     local value = mapping_table[key]
@@ -880,7 +880,7 @@ function BluetoothController:resolveActions(mapping_table, key)
 end
 
 -- =======================================================
---  统一动作执行（表驱动）
+--  Unified action execution (table-driven)
 -- =======================================================
 
 function BluetoothController:executeAction(action_id)
@@ -893,14 +893,14 @@ function BluetoothController:executeAction(action_id)
 end
 
 -- =======================================================
---  按键检测功能（简化版：立即弹出提示）
+--  Key detection feature (simplified: pops up a prompt immediately)
 -- =======================================================
 
 function BluetoothController:startKeyTester()
     if self.testing_mode then return end
 
     self.testing_mode = true
-    -- 存储结构化检测记录：{ event_type="key"|"axis", code=N, value=N }
+    -- Store structured detection records: { event_type="key"|"axis", code=N, value=N }
     self.test_detected_events = {}
     self.test_refresh_pending = false
 
@@ -908,7 +908,7 @@ function BluetoothController:startKeyTester()
     self:showTestDialog()
 end
 
---- 获取某个检测事件当前的映射描述
+--- Get the current mapping description for a detected event
 function BluetoothController:getTestEventMappingDisplay(event)
     if event.event_type == "key" then
         local mapping = self.config.key_map and self.config.key_map[event.code]
@@ -931,7 +931,7 @@ function BluetoothController:showTestDialog()
     local ButtonDialog = require("ui/widget/buttondialog")
 
     if self.test_dialog then
-        -- 标记为内部刷新关闭，避免 dismiss_callback 误触发 stopKeyTester
+        -- Mark this as an internal refresh-close, to avoid dismiss_callback mistakenly triggering stopKeyTester
         self.test_dialog_refreshing = true
         UIManager:close(self.test_dialog)
         self.test_dialog_refreshing = false
@@ -941,7 +941,7 @@ function BluetoothController:showTestDialog()
     local button_rows = {}
 
     if #self.test_detected_events > 0 then
-        -- 只显示最近 6 条，避免对话框过长
+        -- Only show the most recent 6 entries, to keep the dialog from getting too long
         local start_index = math.max(1, #self.test_detected_events - 5)
         for i = start_index, #self.test_detected_events do
             local event = self.test_detected_events[i]
@@ -960,13 +960,13 @@ function BluetoothController:showTestDialog()
                 label = label .. " → " .. _("未映射")
             end
 
-            -- 每条记录一行：显示信息 + 编辑按钮
+            -- One line per record: info display + edit button
             local captured_event = event
             table.insert(button_rows, {
                 {
                     text = label,
                     callback = function()
-                        -- 暂停检测模式，打开编辑界面
+                        -- Pause detection mode and open the edit screen
                         self:editTestEventMapping(captured_event)
                     end,
                 },
@@ -980,7 +980,7 @@ function BluetoothController:showTestDialog()
         end
     end
 
-    -- 底部按钮
+    -- Bottom button
     table.insert(button_rows, {
         {
             text = _("退出检测"),
@@ -999,7 +999,7 @@ function BluetoothController:showTestDialog()
         title = title,
         buttons = button_rows,
         tap_close_callback = function()
-            -- 仅在用户点击弹框外部关闭时退出检测，刷新时不触发
+            -- Only exit detection when the user closes the dialog by tapping outside it; not triggered by a refresh
             if self.test_dialog_refreshing then return end
             self.test_dialog = nil
             if self.testing_mode then
@@ -1011,7 +1011,7 @@ function BluetoothController:showTestDialog()
     self.test_refresh_pending = false
 end
 
---- 从检测界面编辑某个按键的映射
+--- Edit a key mapping from the detection screen
 function BluetoothController:editTestEventMapping(event)
     local mapping_type, code, value
     if event.event_type == "key" then
@@ -1032,12 +1032,12 @@ function BluetoothController:editTestEventMapping(event)
     end
 
     if has_mapping then
-        -- 已有映射，弹出编辑/删除界面
+        -- Mapping already exists; show the edit/delete screen
         self:editSingleMapping(mapping_type, code, value, function()
             self:showTestDialog()
         end)
     else
-        -- 无映射，直接进入选择动作界面
+        -- No mapping yet; go straight to the action selection screen
         local title
         if mapping_type == "key" then
             title = string.format(_("为 %s（键码 %d）选择动作"), self:getKeyName(code), code)
@@ -1054,12 +1054,12 @@ function BluetoothController:editTestEventMapping(event)
     end
 end
 
---- 判断 EV_ABS 事件是否来自触摸屏（而非手柄摇杆）
+--- Determine whether an EV_ABS event comes from the touchscreen (rather than the controller's joystick)
 function BluetoothController:isTouchscreenAbsEvent(code)
     return code >= 47 and code <= 63
 end
 
---- 请求刷新检测对话框（防抖：多次快速按键只刷新一次）
+--- Request a refresh of the detection dialog (debounced: multiple rapid key presses only trigger one refresh)
 function BluetoothController:requestTestDialogRefresh()
     if self.test_refresh_pending then return end
     self.test_refresh_pending = true
@@ -1071,7 +1071,7 @@ function BluetoothController:requestTestDialogRefresh()
 end
 
 function BluetoothController:handleTestModeEvent(ev)
-    -- 忽略系统设备事件
+    -- Ignore system device events
     if self:isSystemKeyEvent(ev) then return end
 
     if ev.type == C.EV_KEY and (ev.value == 1 or ev.value == 2) then
@@ -1110,7 +1110,7 @@ function BluetoothController:stopKeyTester()
 end
 
 -- =======================================================
---  辅助函数
+--  Helper functions
 -- =======================================================
 
 function BluetoothController:getActionName(action_id)
@@ -1121,7 +1121,7 @@ function BluetoothController:getKeyName(code)
     return KEY_NAMES[code] or string.format(_("键码%d"), code)
 end
 
---- 格式化映射值用于显示（支持单个和多个 action）
+--- Format a mapping value for display (supports a single action or multiple)
 function BluetoothController:formatMappingActions(value)
     if type(value) == "string" then
         return self:getActionName(value)
@@ -1136,20 +1136,20 @@ function BluetoothController:formatMappingActions(value)
 end
 
 -- =======================================================
---  按键映射编辑器（统一查看/编辑/添加界面）
+--  Key mapping editor (unified view/edit/add screen)
 -- =======================================================
 
 function BluetoothController:showKeyMappingEditor(page)
     local ButtonDialog = require("ui/widget/buttondialog")
 
-    local ITEMS_PER_PAGE = 8  -- 每页显示的映射条目数
+    local ITEMS_PER_PAGE = 8  -- number of mapping entries shown per page
 
     if self.mapping_editor_dialog then
         UIManager:close(self.mapping_editor_dialog)
         self.mapping_editor_dialog = nil
     end
 
-    -- 收集所有映射条目
+    -- Collect all mapping entries
     local all_items = {}
 
     if self.config.key_map and next(self.config.key_map) then
@@ -1185,7 +1185,7 @@ function BluetoothController:showKeyMappingEditor(page)
 
     local button_rows = {}
 
-    -- 设备路径（显示在最上方，不可点击）
+    -- Device path (shown at the top, not clickable)
     local device_path = self.config.device_path or _("未设置")
     table.insert(button_rows, {
         { text = string.format(_("设备路径：%s"), device_path), enabled = false },
@@ -1196,7 +1196,7 @@ function BluetoothController:showKeyMappingEditor(page)
             { text = _("暂无映射"), enabled = false },
         })
     else
-        -- 当前页的映射条目
+        -- Mapping entries on the current page
         local start_idx = (current_page - 1) * ITEMS_PER_PAGE + 1
         local end_idx = math.min(current_page * ITEMS_PER_PAGE, #all_items)
 
@@ -1234,7 +1234,7 @@ function BluetoothController:showKeyMappingEditor(page)
             end
         end
 
-        -- 翻页按钮（仅在多页时显示）
+        -- Page navigation buttons (shown only when there are multiple pages)
         if total_pages > 1 then
             table.insert(button_rows, {
                 {
@@ -1259,7 +1259,7 @@ function BluetoothController:showKeyMappingEditor(page)
         end
     end
 
-    -- 底部操作按钮
+    -- Bottom action buttons
     table.insert(button_rows, {
         {
             text = _("＋ 添加映射"),
@@ -1286,7 +1286,7 @@ function BluetoothController:showKeyMappingEditor(page)
 end
 
 -- =======================================================
---  添加按键映射
+--  Add a key mapping
 -- =======================================================
 
 function BluetoothController:addKeyMapping(on_done)
@@ -1338,7 +1338,7 @@ function BluetoothController:addKeyMapping(on_done)
     UIManager:show(type_dialog)
 end
 
---- 输入键码
+--- Enter a key code
 function BluetoothController:inputKeyCode(on_confirm)
     local InputDialog = require("ui/widget/inputdialog")
     local dialog
@@ -1373,7 +1373,7 @@ function BluetoothController:inputKeyCode(on_confirm)
     dialog:onShowKeyboard()
 end
 
---- 输入轴代码和值
+--- Enter an axis code and value
 function BluetoothController:inputAxisCode(on_confirm)
     local InputDialog = require("ui/widget/inputdialog")
     local dialog
@@ -1408,16 +1408,16 @@ function BluetoothController:inputAxisCode(on_confirm)
     dialog:onShowKeyboard()
 end
 
---- 选择动作（默认单选，可切换多选，分页显示）
---- @param title string 对话框标题
---- @param on_confirm function 确认回调，参数为选中的 action id 列表
---- @param current_actions table|string|nil 当前已配置的映射（用于回显预选状态）
+--- Select actions (single-select by default, can toggle multi-select, paginated)
+--- @param title string dialog title
+--- @param on_confirm function confirm callback, receives the selected list of action ids
+--- @param current_actions table|string|nil the currently configured mapping (used to pre-select the current state)
 function BluetoothController:selectActions(title, on_confirm, current_actions)
     local ButtonDialog = require("ui/widget/buttondialog")
 
-    local ROWS_PER_PAGE = 8  -- 每页显示的动作行数（每行 2 个动作）
+    local ROWS_PER_PAGE = 8  -- number of action rows shown per page (2 actions per row)
 
-    -- 根据当前映射初始化预选状态
+    -- Initialize the pre-selected state from the current mapping
     local selected = {}
     local multi_select = false
     if current_actions then
@@ -1433,7 +1433,7 @@ function BluetoothController:selectActions(title, on_confirm, current_actions)
         end
     end
 
-    -- 构建动作行列表（每行 2 个动作），用于分页
+    -- Build the list of action rows (2 actions per row), used for pagination
     local all_action_rows = {}
     for i = 1, #ACTION_ID_LIST, 2 do
         table.insert(all_action_rows, { ACTION_ID_LIST[i], ACTION_ID_LIST[i + 1] })
@@ -1446,7 +1446,7 @@ function BluetoothController:selectActions(title, on_confirm, current_actions)
     local function rebuildDialog()
         local button_rows = {}
 
-        -- 当前页的动作行
+        -- Action rows on the current page
         local start_row = (current_page - 1) * ROWS_PER_PAGE + 1
         local end_row = math.min(current_page * ROWS_PER_PAGE, #all_action_rows)
 
@@ -1489,10 +1489,10 @@ function BluetoothController:selectActions(title, on_confirm, current_actions)
             table.insert(button_rows, row)
         end
 
-        -- 分隔线
+        -- Separator
         table.insert(button_rows, {})
 
-        -- 翻页按钮（仅在多页时显示）
+        -- Page navigation buttons (shown only when there are multiple pages)
         if total_pages > 1 then
             table.insert(button_rows, {
                 {
@@ -1520,7 +1520,7 @@ function BluetoothController:selectActions(title, on_confirm, current_actions)
             })
         end
 
-        -- 确认 + 切换单选/多选
+        -- Confirm + toggle single/multi select
         table.insert(button_rows, {
             {
                 text = "✔ " .. _("确认选择"),
@@ -1574,7 +1574,7 @@ function BluetoothController:selectActions(title, on_confirm, current_actions)
     rebuildDialog()
 end
 
---- 保存映射并立即生效
+--- Save the mapping and apply it immediately
 function BluetoothController:saveMappingAndApply(mapping_type, key_code, axis_code, axis_value, actions, on_done)
     local store_value = #actions == 1 and actions[1] or actions
     local display = self:formatMappingActions(store_value)
@@ -1603,7 +1603,7 @@ function BluetoothController:saveMappingAndApply(mapping_type, key_code, axis_co
 end
 
 -- =======================================================
---  编辑单个映射（支持回调返回上级界面）
+--  Edit a single mapping (supports a callback to return to the previous screen)
 -- =======================================================
 
 function BluetoothController:editSingleMapping(mapping_type, code, value, on_done)
@@ -1704,7 +1704,7 @@ function BluetoothController:deleteSingleMapping(mapping_type, code, value, on_d
 end
 
 -- =======================================================
---  菜单界面
+--  Menu screen
 -- =======================================================
 
 function BluetoothController:addToMainMenu(menu_items)
